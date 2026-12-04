@@ -1,0 +1,90 @@
+/**
+ * Estados globais do ciclo de vida do jogo (inspirado nas Frames do Clickteam Fusion no FNAF 1).
+ */
+export enum GameState {
+  TITLE = 'TITLE',
+  NEWSPAPER = 'NEWSPAPER',
+  NIGHT_INTRO = 'NIGHT_INTRO',
+  OFFICE = 'OFFICE',
+  GAME_OVER = 'GAME_OVER',
+  WIN_6AM = 'WIN_6AM',
+}
+
+/**
+ * Noites principais da campanha (1 a 5) e noites bônus reservadas para fases futuras (6 = 6th Night, 7 = Custom Night).
+ */
+export type CampaignNight = 1 | 2 | 3 | 4 | 5;
+export type NightNumber = CampaignNight | 6 | 7;
+
+/**
+ * Identificadores tipados dos antagonistas (preparado para IA 0–20 nas próximas fases).
+ */
+export enum EnemyId {
+  ODIRLEI_PRIME = 'ODIRLEI_PRIME',
+  ODIRLEI_CONE = 'ODIRLEI_CONE',
+  ODIRLEI_WIDE = 'ODIRLEI_WIDE',
+  ODIRLEI_GOLDEN = 'ODIRLEI_GOLDEN',
+}
+
+/**
+ * Estrelas clássicas desbloqueáveis na Tela Inicial em fases futuras.
+ */
+export interface StarProgress {
+  /** Estrela 1: Concluir a Night 5 */
+  night5Cleared: boolean;
+  /** Estrela 2: Concluir a Night 6 */
+  night6Cleared: boolean;
+  /** Estrela 3: Concluir a Custom Night no modo 4/20 */
+  customNight20Cleared: boolean;
+}
+
+/**
+ * Níveis de IA (0 a 20) preparados para a Custom Night futura.
+ */
+export type CustomNightAILevels = Record<EnemyId, number>;
+
+/**
+ * Estrutura estrita dos dados persistidos em localStorage.
+ */
+export interface SaveData {
+  version: string;
+  currentNight: NightNumber;
+  unlockedNight6: boolean;
+  unlockedCustomNight: boolean;
+  stars: StarProgress;
+  customNightAI: CustomNightAILevels;
+  updatedAt: string;
+}
+
+/**
+ * Opções interativas da Tela Inicial (Fase 1).
+ */
+export enum TitleMenuOption {
+  NEW_GAME = 'NEW_GAME',
+  CONTINUE = 'CONTINUE',
+}
+
+/**
+ * Estado instantâneo de distorção ("twitch/glitch" estilo FNAF 1) aplicado ao fundo da Title Screen.
+ */
+export interface BackgroundTwitchState {
+  active: boolean;
+  offsetX: number;
+  offsetY: number;
+  brightness: number;
+  contrast: number;
+  opacity: number;
+  sliceActive: boolean;
+  sliceTopPct: number;
+  sliceBottomPct: number;
+  sliceShiftX: number;
+  variantSrc: string | null;
+}
+
+/**
+ * Dimensões lógicas nativas do palco 16:9 (idênticas ao FNAF 1).
+ */
+export const GAME_STAGE_WIDTH = 1280;
+export const GAME_STAGE_HEIGHT = 720;
+export const GAME_VERSION_LABEL = 'v 1.03';
+export const GAME_COPYRIGHT_LABEL = '©2026 Eric Corrêa';
