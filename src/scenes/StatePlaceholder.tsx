@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { audioManager } from '../audio/audioManager';
 import { INITIAL_TEST_NIGHT } from '../hooks/useSaveSystem';
 import { StaticOverlay } from '../components/StaticOverlay';
@@ -11,19 +11,19 @@ interface StatePlaceholderProps {
   onResetTestSave: () => void;
 }
 
-const ORDINAL_NIGHT_LABELS: Record<NightNumber, string> = {
-  1: '1st Night',
-  2: '2nd Night',
-  3: '3rd Night',
-  4: '4th Night',
-  5: '5th Night',
-  6: '6th Night',
-  7: 'Custom Night',
+const NIGHT_NAMES_PT: Record<NightNumber, string> = {
+  1: 'Primeira Noite',
+  2: 'Segunda Noite',
+  3: 'Terceira Noite',
+  4: 'Quarta Noite',
+  5: 'Quinta Noite',
+  6: 'Sexta Noite',
+  7: 'Noite Customizada',
 };
 
 /**
- * Cena placeholder simples para validar as transições da Fase 1 (`NEWSPAPER` e `NIGHT_INTRO`),
- * mantendo a estética retrô 16:9 do FNAF 1 e preparando o gancho para a Fase 2.
+ * Cena placeholder para estados ainda em implementação futura (`OFFICE` na Fase 3,
+ * além de `GAME_OVER` e `WIN_6AM`).
  */
 export function StatePlaceholder({
   gameState,
@@ -32,24 +32,36 @@ export function StatePlaceholder({
   onResetTestSave,
 }: StatePlaceholderProps) {
   const [returning, setReturning] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
 
   const handleBack = useCallback(() => {
     if (returning) return;
     setReturning(true);
-    audioManager.playStaticBurst(280);
-    window.setTimeout(() => {
+    audioManager.playStaticBurst(260);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       onReturnToTitle();
-    }, 280);
+    }, 260);
   }, [onReturnToTitle, returning]);
 
   const handleResetAndBack = useCallback(() => {
     if (returning) return;
     onResetTestSave();
     setReturning(true);
-    audioManager.playStaticBurst(280);
-    window.setTimeout(() => {
+    audioManager.playStaticBurst(260);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       onReturnToTitle();
-    }, 280);
+    }, 260);
   }, [onResetTestSave, onReturnToTitle, returning]);
 
   useEffect(() => {
@@ -63,6 +75,8 @@ export function StatePlaceholder({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleBack]);
 
+  const nightLabel = NIGHT_NAMES_PT[currentNight] ?? `Night ${currentNight}`;
+
   return (
     <section
       id="state-placeholder-screen"
@@ -72,26 +86,17 @@ export function StatePlaceholder({
       <div className="placeholder-content">
         <div className="placeholder-badge">ESTADO ATIVO: {gameState}</div>
 
-        {gameState === GameState.NEWSPAPER ? (
+        {gameState === GameState.OFFICE ? (
           <div className="placeholder-center-block">
-            <h1 className="placeholder-title">HELP WANTED</h1>
+            <h1 id="office-placeholder-title" className="placeholder-title">
+              Fase 3: Escritório
+            </h1>
             <p className="placeholder-subtitle">
-              Odirlei&apos;s Pizza — Nighttime Security Guard (Night {currentNight})
+              12 AM — {nightLabel} (Night {currentNight})
             </p>
             <p className="placeholder-note">
-              Placeholder da Fase 1 (`GameState.NEWSPAPER`). A cena completa do jornal e
-              transição para a 1ª noite serão conectadas nas próximas fases.
-            </p>
-          </div>
-        ) : gameState === GameState.NIGHT_INTRO ? (
-          <div className="placeholder-center-block">
-            <h1 className="placeholder-title">12:00 AM</h1>
-            <p className="placeholder-night-ordinal">
-              {ORDINAL_NIGHT_LABELS[currentNight]}
-            </p>
-            <p className="placeholder-note">
-              Placeholder da Fase 1 (`GameState.NIGHT_INTRO` — Night {currentNight} carregada via
-              localStorage).
+              Sequência de entrada concluída com sucesso. O escritório jogável, portas, luzes e
+              monitor de câmeras serão implementados na Fase 3.
             </p>
           </div>
         ) : (
@@ -124,7 +129,7 @@ export function StatePlaceholder({
         </div>
       </div>
 
-      <StaticOverlay burstActive={returning} baseOpacity={0.09} />
+      <StaticOverlay burstActive={returning} baseOpacity={0.07} />
     </section>
   );
 }

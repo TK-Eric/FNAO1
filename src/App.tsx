@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSaveSystem } from './hooks/useSaveSystem';
+import { NewspaperScreen } from './scenes/NewspaperScreen';
+import { NightIntroScreen } from './scenes/NightIntroScreen';
 import { StatePlaceholder } from './scenes/StatePlaceholder';
 import { TitleScreen } from './scenes/TitleScreen';
 import {
@@ -52,6 +54,14 @@ export function App() {
     setGameState(GameState.NIGHT_INTRO);
   }, []);
 
+  const handleNewspaperComplete = useCallback(() => {
+    setGameState(GameState.NIGHT_INTRO);
+  }, []);
+
+  const handleNightIntroComplete = useCallback(() => {
+    setGameState(GameState.OFFICE);
+  }, []);
+
   const handleReturnToTitle = useCallback(() => {
     setGameState(GameState.TITLE);
   }, []);
@@ -67,20 +77,35 @@ export function App() {
           transform: `scale(${stageScale})`,
         }}
       >
-        {gameState === GameState.TITLE ? (
+        {gameState === GameState.TITLE && (
           <TitleScreen
             savedNight={continueDisplayNight}
             onSelectNewGame={handleSelectNewGame}
             onSelectContinue={handleSelectContinue}
           />
-        ) : (
-          <StatePlaceholder
-            gameState={gameState}
-            currentNight={currentNight}
-            onReturnToTitle={handleReturnToTitle}
-            onResetTestSave={resetToInitialTestState}
+        )}
+
+        {gameState === GameState.NEWSPAPER && (
+          <NewspaperScreen onComplete={handleNewspaperComplete} />
+        )}
+
+        {gameState === GameState.NIGHT_INTRO && (
+          <NightIntroScreen
+            night={currentNight}
+            onComplete={handleNightIntroComplete}
           />
         )}
+
+        {gameState !== GameState.TITLE &&
+          gameState !== GameState.NEWSPAPER &&
+          gameState !== GameState.NIGHT_INTRO && (
+            <StatePlaceholder
+              gameState={gameState}
+              currentNight={currentNight}
+              onReturnToTitle={handleReturnToTitle}
+              onResetTestSave={resetToInitialTestState}
+            />
+          )}
       </div>
     </main>
   );

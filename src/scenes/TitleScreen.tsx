@@ -25,7 +25,7 @@ const TITLE_BG_CANDIDATES = [
  */
 const EXTRA_GLITCH_FRAMES: readonly string[] = [];
 
-const TRANSITION_BURST_MS = 460;
+const NEW_GAME_FADE_OUT_MS = 1200;
 
 interface TitleScreenProps {
   savedNight: CampaignNight;
@@ -41,28 +41,26 @@ export function TitleScreen({
   const [selectedOption, setSelectedOption] = useState<TitleMenuOption>(() =>
     savedNight > 1 ? TitleMenuOption.CONTINUE : TitleMenuOption.NEW_GAME
   );
-  const [isTransitioning, setIsTransitioning] = useState(false);
+  const [isFadingToNewspaper, setIsFadingToNewspaper] = useState(false);
 
   // Controle de carregamento e fallback da imagem de fundo (.jpg -> .png -> fallback escuro)
   const [bgCandidateIndex, setBgCandidateIndex] = useState<number>(0);
-  const [bgFailedAll, setBgFailedAll] = useState<boolean>(false);
 
-  // Refs para animar o efeito de "twitch/glitch" e iluminação instável a 60fps sem re-renders do React
+  // Refs para animar o efeito de "twitch/glitch" e controlar transições sem vazamento de timers
   const bgWrapperRef = useRef<HTMLDivElement | null>(null);
   const bgMainImgRef = useRef<HTMLImageElement | null>(null);
   const bgSliceImgRef = useRef<HTMLImageElement | null>(null);
   const glitchBoostRef = useRef<number>(0);
+  const transitionLockedRef = useRef<boolean>(false);
+  const transitionTimerRef = useRef<number | null>(null);
 
-  const activeBgSrc = bgFailedAll ? null : TITLE_BG_CANDIDATES[bgCandidateIndex];
+  const activeBgSrc =
+    bgCandidateIndex < TITLE_BG_CANDIDATES.length
+      ? TITLE_BG_CANDIDATES[bgCandidateIndex]
+      : null;
 
   const handleBgImageError = useCallback(() => {
-    setBgCandidateIndex((prev) => {
-      if (prev + 1 < TITLE_BG_CANDIDATES.length) {
-        return prev + 1;
-      }
-      setBgFailedAll(true);
-      return prev;
-    });
+    setBgCandidateIndex((prev) => prev + 1);
   }, []);
 
   // Pré-carrega eventuais frames extras de glitch configurados
@@ -73,11 +71,16 @@ export function TitleScreen({
     }
   }, []);
 
-  // Inicia/encerra a ambiência sonora da Title Screen
+  // Inicia a ambiência da Title Screen; ao desmontar, encerra apenas a estática da TV
+  // (permitindo que a música tema continue sem cortes quando transicionar para NEWSPAPER).
   useEffect(() => {
     audioManager.startTitleAmbience();
     return () => {
-      audioManager.stopTitleAmbience();
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current);
+        transitionTimerRef.current = null;
+      }
+      audioManager.stopTitleStatic();
     };
   }, []);
 
@@ -97,7 +100,7 @@ export function TitleScreen({
 
     let isSpasming = false;
 
-    // 1. Oscilação sutil de exposição/brilho (~11 Hz, imitando o Random() de opacidade da luz no Clickteam Fusion)
+    // 1. Oscilação sutil de exposição/brilho (~11 Hz)
     const runSubtleFlicker = () => {
       if (!isSpasming && bgWrapperRef.current) {
         const roll = Math.random();
@@ -112,7 +115,7 @@ export function TitleScreen({
 
     // 2. Espasmos imprevisíveis ("Twitch / Glitch") do fundo com cortes horizontais de distorção
     const triggerTwitchSequence = () => {
-      const steps = 2 + Math.floor(Math.random() * 4); // 2 a 5 micro-espasmos rápidos
+      const steps = 2 + Math.floor(Math.random() * 4);
       isSpasming = true;
 
       let step = 0;
@@ -120,7 +123,6 @@ export function TitleScreen({
         if (cancelled) return;
 
         if (step >= steps) {
-          // Restaura o estado limpo ao final do espasmo
           isSpasming = false;
           glitchBoostRef.current = 0;
 
@@ -136,10 +138,9 @@ export function TitleScreen({
             bgSliceImgRef.current.style.opacity = '0';
           }
 
-          // Agenda o próximo espasmo em intervalo imprevisível (1.8s a 6.4s)
           const nextDelay =
             Math.random() < 0.22
-              ? 420 + Math.random() * 680 // ocasional espasmo duplo próximo
+              ? 420 + Math.random() * 680
               : 1850 + Math.random() * 4550;
           schedule(triggerTwitchSequence, nextDelay);
           return;
@@ -150,13 +151,11 @@ export function TitleScreen({
         glitchBoostRef.current = intensity;
         audioManager.triggerGlitchCrackle(intensity);
 
-        // Micro-deslocamentos bruscos estilo animatrônico do FNAF 1
         const dx = Math.round((Math.random() * 2 - 1) * 11);
         const dy = Math.round((Math.random() * 2 - 1) * 4);
         const scale = 1 + (Math.random() > 0.65 ? 0.014 : 0);
         const skewX = (Math.random() * 2 - 1) * 0.9;
 
-        // Oscilação aguda de brilho (apagão breve ou estourada de luz CRT)
         const modeRoll = Math.random();
         const brightness =
           modeRoll < 0.35
@@ -173,14 +172,12 @@ export function TitleScreen({
           bgWrapperRef.current.style.opacity = opacity.toFixed(2);
         }
 
-        // Suporte a imagens extras de glitch caso existam em EXTRA_GLITCH_FRAMES
         if (EXTRA_GLITCH_FRAMES.length > 0 && bgMainImgRef.current) {
           const variant =
             EXTRA_GLITCH_FRAMES[Math.floor(Math.random() * EXTRA_GLITCH_FRAMES.length)];
           bgMainImgRef.current.src = variant;
         }
 
-        // Corte rápido de fatia horizontal deslocada (distorção clássica de sinal/câmera)
         if (bgSliceImgRef.current && Math.random() > 0.22) {
           const topPct = Math.floor(8 + Math.random() * 68);
           const sliceHeightPct = Math.floor(6 + Math.random() * 22);
@@ -213,43 +210,48 @@ export function TitleScreen({
     };
   }, [activeBgSrc]);
 
-  const focusOption = useCallback(
-    (option: TitleMenuOption) => {
-      if (isTransitioning) return;
-      setSelectedOption((prev) => {
-        if (prev !== option) {
-          audioManager.playHoverBlip();
-        }
-        return option;
-      });
-    },
-    [isTransitioning]
-  );
+  const focusOption = useCallback((option: TitleMenuOption) => {
+    if (transitionLockedRef.current) return;
+    setSelectedOption((prev) => {
+      if (prev !== option) {
+        audioManager.playHoverBlip();
+      }
+      return option;
+    });
+  }, []);
 
   const confirmSelection = useCallback(
     (optionToConfirm: TitleMenuOption) => {
-      if (isTransitioning) return;
-      setIsTransitioning(true);
+      if (transitionLockedRef.current) return;
+      transitionLockedRef.current = true;
 
       void audioManager.unlock();
-      audioManager.stopTitleAmbience();
-      audioManager.playStaticBurst(TRANSITION_BURST_MS);
 
-      window.setTimeout(() => {
-        if (optionToConfirm === TitleMenuOption.NEW_GAME) {
+      if (optionToConfirm === TitleMenuOption.NEW_GAME) {
+        // Fluxo fiel ao FNAF 1 para New Game:
+        // Fade-out suave da Tela Inicial para #000000 enquanto a música do menu continua sem corte brusco.
+        audioManager.startMenuTheme();
+        audioManager.fadeOutTitleStatic(NEW_GAME_FADE_OUT_MS);
+        setIsFadingToNewspaper(true);
+
+        transitionTimerRef.current = window.setTimeout(() => {
+          transitionTimerRef.current = null;
           onSelectNewGame();
-        } else {
-          onSelectContinue();
-        }
-      }, TRANSITION_BURST_MS);
+        }, NEW_GAME_FADE_OUT_MS);
+      } else {
+        // Fluxo fiel ao FNAF 1 para Continue:
+        // Pula o jornal, interrompe a música do menu e entra direto no Blip -> NIGHT_INTRO.
+        audioManager.stopTitleAmbience();
+        onSelectContinue();
+      }
     },
-    [isTransitioning, onSelectContinue, onSelectNewGame]
+    [onSelectContinue, onSelectNewGame]
   );
 
   // Navegação completa via teclado (Setas ↑ / ↓, W / S e Enter / Espaço)
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (isTransitioning) return;
+      if (transitionLockedRef.current) return;
 
       if (
         event.key === 'ArrowUp' ||
@@ -278,7 +280,7 @@ export function TitleScreen({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [confirmSelection, isTransitioning, selectedOption]);
+  }, [confirmSelection, selectedOption]);
 
   return (
     <section
@@ -313,14 +315,12 @@ export function TitleScreen({
       </div>
 
       {/* Camada 2: Interface tipográfica fiel à referência e ao FNAF 1 */}
-      <div className={`title-ui-layer${isTransitioning ? ' is-hidden-under-burst' : ''}`}>
-        {/* Canto superior esquerdo: Título exato em duas linhas */}
+      <div className="title-ui-layer">
         <h1 id="game-main-title" className="title-heading">
           <span className="title-heading-line">Five Nights</span>
           <span className="title-heading-line">at Odirlei&apos;s 2</span>
         </h1>
 
-        {/* Esquerda central: Menu interativo com marcador dinâmico ">>" */}
         <nav id="title-main-menu" className="title-menu" aria-label="Menu Principal">
           <button
             id="menu-option-new-game"
@@ -335,10 +335,7 @@ export function TitleScreen({
               confirmSelection(TitleMenuOption.NEW_GAME);
             }}
           >
-            <span
-              className="title-menu-selector"
-              aria-hidden="true"
-            >
+            <span className="title-menu-selector" aria-hidden="true">
               {selectedOption === TitleMenuOption.NEW_GAME ? '>>' : ''}
             </span>
             <span className="title-menu-label">New Game</span>
@@ -357,10 +354,7 @@ export function TitleScreen({
               confirmSelection(TitleMenuOption.CONTINUE);
             }}
           >
-            <span
-              className="title-menu-selector"
-              aria-hidden="true"
-            >
+            <span className="title-menu-selector" aria-hidden="true">
               {selectedOption === TitleMenuOption.CONTINUE ? '>>' : ''}
             </span>
             <span className="title-menu-continue-stack">
@@ -372,7 +366,6 @@ export function TitleScreen({
           </button>
         </nav>
 
-        {/* Canto inferior direito: Versão e crédito autoral */}
         <footer id="title-footer-meta" className="title-footer">
           <div className="title-version">{GAME_VERSION_LABEL}</div>
           <div className="title-copyright">{GAME_COPYRIGHT_LABEL}</div>
@@ -380,10 +373,12 @@ export function TitleScreen({
       </div>
 
       {/* Camada 3: Estática contínua TV/VHS em HTML5 Canvas sobre toda a tela */}
-      <StaticOverlay
-        burstActive={isTransitioning}
-        baseOpacity={0.13}
-        glitchBoostRef={glitchBoostRef}
+      <StaticOverlay baseOpacity={0.13} glitchBoostRef={glitchBoostRef} />
+
+      {/* Cortina preta para o fade-out suave de New Game rumo ao Jornal */}
+      <div
+        className={`title-fade-curtain${isFadingToNewspaper ? ' is-active' : ''}`}
+        aria-hidden="true"
       />
     </section>
   );
