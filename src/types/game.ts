@@ -27,6 +27,33 @@ export enum EnemyId {
 }
 
 /**
+ * Identificadores estritos das câmeras de segurança da Escola SENAI (Fase 4 — expansível).
+ */
+export enum CameraId {
+  CAM_01 = 'CAM_01',
+  CAM_02 = 'CAM_02',
+  CAM_03 = 'CAM_03',
+  CAM_04 = 'CAM_04',
+}
+
+/**
+ * Configuração modular de cada câmera no sistema de monitoramento.
+ */
+export interface CameraNodeConfig {
+  id: CameraId;
+  code: string;
+  label: string;
+  emptySrc: string;
+  odirleiSrc: string;
+  feedWidth: number;
+  feedHeight: number;
+  verticalAlign: 'center' | 'bottom';
+  /** Coordenadas percentuais do botão sobre o minimapa (0 a 100) */
+  mapLeftPct: number;
+  mapTopPct: number;
+}
+
+/**
  * Estrelas clássicas desbloqueáveis na Tela Inicial em fases futuras.
  */
 export interface StarProgress {

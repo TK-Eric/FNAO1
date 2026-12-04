@@ -1262,6 +1262,46 @@ class AudioManager {
       noiseSrc.stop(now + durationSec + 0.02);
     });
   }
+
+  /**
+   * Interferência eletrônica de sinal de câmera (estilo FNAF 1 quando o inimigo se move na câmera).
+   */
+  public playCameraGarble(durationMs = 340): void {
+    this.runWhenReady((ctx) => {
+      const now = ctx.currentTime;
+      const durationSec = Math.max(0.18, durationMs / 1000);
+
+      // Modulação áspera de rádio/sinal analógico corrompido + estática
+      const carrier = ctx.createOscillator();
+      const mod = ctx.createOscillator();
+      const modGain = ctx.createGain();
+      const cGain = ctx.createGain();
+
+      carrier.type = 'sawtooth';
+      carrier.frequency.setValueAtTime(165, now);
+      carrier.frequency.setValueAtTime(92, now + durationSec * 0.45);
+
+      mod.type = 'square';
+      mod.frequency.setValueAtTime(29, now);
+      modGain.gain.setValueAtTime(120, now);
+
+      mod.connect(modGain);
+      modGain.connect(carrier.frequency);
+
+      cGain.gain.setValueAtTime(0.08, now);
+      cGain.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+
+      carrier.connect(cGain);
+      cGain.connect(ctx.destination);
+
+      carrier.start(now);
+      mod.start(now);
+      carrier.stop(now + durationSec + 0.01);
+      mod.stop(now + durationSec + 0.01);
+
+      this.playStaticBurst(durationMs);
+    });
+  }
 }
 
 export const audioManager = new AudioManager();

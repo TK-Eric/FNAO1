@@ -7,9 +7,15 @@ import {
   type TouchEvent as ReactTouchEvent,
 } from 'react';
 import { audioManager } from '../audio/audioManager';
-import { StaticOverlay } from '../components/StaticOverlay';
+import { CameraMonitor } from '../components/CameraMonitor';
+import {
+  CAMERA_NODES,
+  ENABLE_CAMERA_TEST_CONTROLS,
+  ODIRLEI_TEST_CYCLE,
+} from '../config/cameras';
 import { useNightSystems } from '../hooks/useNightSystems';
 import {
+  CameraId,
   GAME_STAGE_HEIGHT,
   GAME_STAGE_WIDTH,
   type HallwayThreatVisuals,
@@ -131,7 +137,7 @@ interface OfficeScreenProps {
   night: NightNumber;
   onWin6AM: () => void;
   onGameOver: () => void;
-  /** Gancho preparado para Fase 4/5: inimigos visíveis na luz do corredor ou imagens dedicadas */
+  /** Gancho preparado para Fase 5: inimigos visíveis na luz do corredor ou imagens dedicadas */
   threatVisuals?: HallwayThreatVisuals;
 }
 
@@ -160,6 +166,12 @@ export function OfficeScreen({
     onPowerOutGameOver: onGameOver,
   });
 
+  // Estado do Sistema de Câmeras (Fase 4 — lembra a última câmera vista igual ao FNAF 1)
+  const [activeCameraId, setActiveCameraId] = useState<CameraId>(CameraId.CAM_01);
+  // Posição atual do Odirlei nas câmeras (inicia no Coworking — pronta para ser controlada pela IA na Fase 5)
+  const [odirleiLocation, setOdirleiLocation] = useState<CameraId | null>(CameraId.CAM_01);
+  const [cameraSignalGlitch, setCameraSignalGlitch] = useState<boolean>(false);
+
   const [debugHitboxes, setDebugHitboxes] = useState<boolean>(DEBUG_HITBOXES);
   const [failedImagesCount, setFailedImagesCount] = useState<number>(0);
 
@@ -176,22 +188,25 @@ export function OfficeScreen({
   const lastTouchClientXRef = useRef<number>(0);
 
   const isCameraOpenRef = useRef<boolean>(isCameraOpen);
+  const activeCameraIdRef = useRef<CameraId>(activeCameraId);
   const activeLightRef = useRef(activeLight);
   const isPowerOutRef = useRef<boolean>(isPowerOut);
 
-  // Evita oscilação dupla da barra do monitor entre hover e click
   const camHoverArmedRef = useRef<boolean>(true);
   const lastCamFlipTimeRef = useRef<number>(0);
+  const signalGlitchTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     isCameraOpenRef.current = isCameraOpen;
+    activeCameraIdRef.current = activeCameraId;
     activeLightRef.current = activeLight;
     isPowerOutRef.current = isPowerOut;
-  }, [activeLight, isCameraOpen, isPowerOut]);
+  }, [activeCameraId, activeLight, isCameraOpen, isPowerOut]);
 
-  // 1. Pré-carregamento imediato das 4 variações panorâmicas em memória + início do áudio ambiente
+  // 1. Pré-carregamento imediato das 4 artes do escritório + 8 artes das câmeras SENAI
   useEffect(() => {
     const preloaded: HTMLImageElement[] = [];
+
     for (const key of VARIATION_KEYS) {
       const img = new Image();
       img.decoding = 'sync';
@@ -199,24 +214,73 @@ export function OfficeScreen({
       preloaded.push(img);
     }
 
+    for (const camNode of CAMERA_NODES) {
+      for (const src of [camNode.emptySrc, camNode.odirleiSrc]) {
+        const img = new Image();
+        img.decoding = 'sync';
+        img.src = src;
+        preloaded.push(img);
+      }
+    }
+
     audioManager.startOfficeAmbience();
 
     return () => {
+      if (signalGlitchTimerRef.current !== null) {
+        window.clearTimeout(signalGlitchTimerRef.current);
+        signalGlitchTimerRef.current = null;
+      }
       audioManager.stopAllOfficeAudio();
     };
   }, []);
 
-  // 2. Atalho de teclado `H` para alternar o Modo de Calibração Rápida de Hitboxes
+  // Alterna a sala do Odirlei para teste de todos os cenários (com interferência CCTV autêntica)
+  const cycleOdirleiTestLocation = useCallback(() => {
+    if (isPowerOutRef.current) return;
+
+    setOdirleiLocation((prev) => {
+      const currentIdx = ODIRLEI_TEST_CYCLE.indexOf(prev);
+      const next =
+        ODIRLEI_TEST_CYCLE[(currentIdx + 1) % ODIRLEI_TEST_CYCLE.length] ?? null;
+
+      // Se o monitor estiver aberto e o Odirlei saiu ou entrou na câmera observada, dispara interferência!
+      if (
+        isCameraOpenRef.current &&
+        (prev === activeCameraIdRef.current || next === activeCameraIdRef.current)
+      ) {
+        setCameraSignalGlitch(true);
+        audioManager.playCameraGarble(340);
+
+        if (signalGlitchTimerRef.current !== null) {
+          window.clearTimeout(signalGlitchTimerRef.current);
+        }
+        signalGlitchTimerRef.current = window.setTimeout(() => {
+          signalGlitchTimerRef.current = null;
+          setCameraSignalGlitch(false);
+        }, 340);
+      }
+
+      return next;
+    });
+  }, []);
+
+  // 2. Atalhos de teclado: `H` (Calibração de Hitboxes) e `O` (Alternar Odirlei nas Câmeras)
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'h' || event.key === 'H') {
         event.preventDefault();
         setDebugHitboxes((prev) => !prev);
+      } else if (
+        ENABLE_CAMERA_TEST_CONTROLS &&
+        (event.key === 'o' || event.key === 'O')
+      ) {
+        event.preventDefault();
+        cycleOdirleiTestLocation();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [cycleOdirleiTestLocation]);
 
   // 3. Loop contínuo 60 FPS: Movimentação Panorâmica Suave + Flicker Fluorescente Realista
   useEffect(() => {
@@ -239,12 +303,10 @@ export function OfficeScreen({
 
       if (!isCameraOpenRef.current && !isTouchDraggingRef.current && normX !== null) {
         if (normX < DEAD_ZONE_MIN) {
-          // Olhando para a esquerda -> cenário move para a direita (rumo a 0px)
           const t = (DEAD_ZONE_MIN - normX) / DEAD_ZONE_MIN;
           const curve = 0.28 * t + 0.72 * t * t;
           targetSpeed = curve * MAX_PAN_SPEED_PX_SEC;
         } else if (normX > DEAD_ZONE_MAX) {
-          // Olhando para a direita -> cenário move para a esquerda (rumo a -MAX_PAN_OFFSET)
           const t = (normX - DEAD_ZONE_MAX) / (1 - DEAD_ZONE_MAX);
           const curve = 0.28 * t + 0.72 * t * t;
           targetSpeed = -curve * MAX_PAN_SPEED_PX_SEC;
@@ -275,7 +337,6 @@ export function OfficeScreen({
         if (flickerTimer <= 0) {
           flickerTimer = 0.035 + Math.random() * 0.075;
           const roll = Math.random();
-          // Simula falhas rápidas de reator fluorescente igual à luz de corredor do FNAF 1
           currentFlickerOpacity =
             roll < 0.09
               ? 0.08 + Math.random() * 0.14
@@ -307,7 +368,6 @@ export function OfficeScreen({
     };
   }, []);
 
-  // Conversão precisa do mouse considerando a escala proporcional do palco 1280x720
   const updateCursorFromClientX = useCallback((clientX: number) => {
     const el = stageContainerRef.current;
     if (!el) return;
@@ -328,7 +388,6 @@ export function OfficeScreen({
     cursorNormXRef.current = null;
   }, []);
 
-  // Suporte Mobile/Touch: arrastar horizontalmente ou segurar nas bordas
   const handleTouchStart = useCallback(
     (event: ReactTouchEvent<HTMLElement>) => {
       if (isCameraOpenRef.current || event.touches.length === 0) return;
@@ -337,7 +396,6 @@ export function OfficeScreen({
       updateCursorFromClientX(touch.clientX);
 
       const norm = cursorNormXRef.current ?? 0.5;
-      // Se tocou nas extremidades (< 18% ou > 82%), permite pan contínuo por borda; caso contrário arrasta
       isTouchDraggingRef.current = norm >= 0.18 && norm <= 0.82;
     },
     [updateCursorFromClientX]
@@ -372,7 +430,6 @@ export function OfficeScreen({
     cursorNormXRef.current = null;
   }, []);
 
-  // Controle da barra inferior do Monitor de Câmeras (hover no desktop + toque/clique no mobile)
   const triggerMonitorFlip = useCallback(() => {
     const now = performance.now();
     if (now - lastCamFlipTimeRef.current < 260) return;
@@ -426,7 +483,6 @@ export function OfficeScreen({
           height: `${PANORAMA_HEIGHT}px`,
         }}
       >
-        {/* 4 Variações pré-carregadas e empilhadas para troca instantânea sem piscar */}
         {!allImagesFailed ? (
           VARIATION_KEYS.map((key) => (
             <img
@@ -442,7 +498,7 @@ export function OfficeScreen({
           <div className="office-panorama-fallback" />
         )}
 
-        {/* Efeito de Luz Fluorescente Esquerda (Ilumina janela esquerda + vão da porta aberta) */}
+        {/* Efeito de Luz Fluorescente Esquerda */}
         <div
           ref={leftHallGlowRef}
           className="office-hall-light-layer office-hall-light-left"
@@ -465,7 +521,7 @@ export function OfficeScreen({
           )}
         </div>
 
-        {/* Efeito de Luz Fluorescente Direita (Ilumina janela direita + vão da porta aberta) */}
+        {/* Efeito de Luz Fluorescente Direita */}
         <div
           ref={rightHallGlowRef}
           className="office-hall-light-layer office-hall-light-right"
@@ -488,7 +544,6 @@ export function OfficeScreen({
           )}
         </div>
 
-        {/* Escurecimento drástico de queda de energia (0%) */}
         {isPowerOut && <div className="office-blackout-veil" aria-hidden="true" />}
 
         {/* Hitbox: Painel Esquerdo — DOOR */}
@@ -496,7 +551,7 @@ export function OfficeScreen({
           id={OFFICE_HITBOXES.leftDoor.id}
           type="button"
           disabled={isPowerOut || isCameraOpen}
-          aria-label=" Botão da Porta Esquerda"
+          aria-label="Botão da Porta Esquerda"
           className={`office-hitbox office-btn-door${
             leftDoorClosed && !isPowerOut ? ' is-door-closed' : ''
           }${debugHitboxes ? ' is-debug' : ''}`}
@@ -626,27 +681,16 @@ export function OfficeScreen({
       </div>
 
       {/* =====================================================================
-          2. Overlay do Monitor de Câmeras (Preparação para Fase 4)
+          2. Sistema Completo de Monitoramento de Câmeras (Fase 4)
          ===================================================================== */}
       {isCameraOpen && !isPowerOut && (
-        <div
-          id="camera-system-overlay"
-          className="camera-system-overlay"
-          aria-label="Monitor de Câmeras de Segurança"
-        >
-          <div className="camera-frame-border">
-            <div className="camera-rec-indicator">
-              <span className="camera-rec-dot" />
-              <span>REC</span>
-            </div>
-
-            <div className="camera-placeholder-message">
-              SISTEMA DE CÂMERAS (FASE 4) — Passe o mouse na barra inferior para fechar
-            </div>
-          </div>
-
-          <StaticOverlay baseOpacity={0.22} />
-        </div>
+        <CameraMonitor
+          activeCameraId={activeCameraId}
+          odirleiLocation={odirleiLocation}
+          signalGlitchActive={cameraSignalGlitch}
+          onSelectCamera={setActiveCameraId}
+          onCycleOdirleiTest={cycleOdirleiTestLocation}
+        />
       )}
 
       {/* =====================================================================
@@ -654,7 +698,6 @@ export function OfficeScreen({
          ===================================================================== */}
       {!isPowerOut && (
         <div id="office-hud" className="office-hud">
-          {/* Indicador opcional do Modo de Calibração (Tecla H) */}
           {debugHitboxes && (
             <div id="hitbox-debug-banner" className="office-debug-banner">
               [CALIBRAÇÃO DE HITBOXES ATIVA — Pressione H para ocultar]
