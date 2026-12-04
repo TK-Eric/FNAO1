@@ -82,6 +82,41 @@ export interface BackgroundTwitchState {
 }
 
 /**
+ * Tipos estritos do Escritório de Segurança (Fase 3) e ganchos para Câmeras/IA (Fase 4+).
+ */
+export type OfficeSide = 'LEFT' | 'RIGHT';
+export type ActiveHallLight = OfficeSide | null;
+export type UsageLevel = 0 | 1 | 2 | 3 | 4 | 5;
+export type ClockHour = 12 | 1 | 2 | 3 | 4 | 5 | 6;
+
+export type OfficeDoorVariationKey =
+  | 'both-open'
+  | 'both-closed'
+  | 'left-closed'
+  | 'right-closed';
+
+export interface OfficeHitboxConfig {
+  id: string;
+  label: string;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+  debugColor: string;
+}
+
+/**
+ * Estrutura preparada para sobrepor imagens dedicadas de corredor iluminado
+ * ou inimigo visível na porta/janela nas próximas fases.
+ */
+export interface HallwayThreatVisuals {
+  leftThreatEnemy: EnemyId | null;
+  rightThreatEnemy: EnemyId | null;
+  leftLitOverrideSrc?: string | null;
+  rightLitOverrideSrc?: string | null;
+}
+
+/**
  * Dimensões lógicas nativas do palco 16:9 (idênticas ao FNAF 1).
  */
 export const GAME_STAGE_WIDTH = 1280;

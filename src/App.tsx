@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSaveSystem } from './hooks/useSaveSystem';
 import { NewspaperScreen } from './scenes/NewspaperScreen';
 import { NightIntroScreen } from './scenes/NightIntroScreen';
+import { OfficeScreen } from './scenes/OfficeScreen';
 import { StatePlaceholder } from './scenes/StatePlaceholder';
 import { TitleScreen } from './scenes/TitleScreen';
 import {
@@ -25,6 +26,7 @@ export function App() {
     currentNight,
     continueDisplayNight,
     startNewGame,
+    completeCurrentNight,
     resetToInitialTestState,
   } = useSaveSystem();
 
@@ -62,6 +64,15 @@ export function App() {
     setGameState(GameState.OFFICE);
   }, []);
 
+  const handleWin6AM = useCallback(() => {
+    completeCurrentNight();
+    setGameState(GameState.WIN_6AM);
+  }, [completeCurrentNight]);
+
+  const handleGameOver = useCallback(() => {
+    setGameState(GameState.GAME_OVER);
+  }, []);
+
   const handleReturnToTitle = useCallback(() => {
     setGameState(GameState.TITLE);
   }, []);
@@ -96,16 +107,22 @@ export function App() {
           />
         )}
 
-        {gameState !== GameState.TITLE &&
-          gameState !== GameState.NEWSPAPER &&
-          gameState !== GameState.NIGHT_INTRO && (
-            <StatePlaceholder
-              gameState={gameState}
-              currentNight={currentNight}
-              onReturnToTitle={handleReturnToTitle}
-              onResetTestSave={resetToInitialTestState}
-            />
-          )}
+        {gameState === GameState.OFFICE && (
+          <OfficeScreen
+            night={currentNight}
+            onWin6AM={handleWin6AM}
+            onGameOver={handleGameOver}
+          />
+        )}
+
+        {(gameState === GameState.WIN_6AM || gameState === GameState.GAME_OVER) && (
+          <StatePlaceholder
+            gameState={gameState}
+            currentNight={currentNight}
+            onReturnToTitle={handleReturnToTitle}
+            onResetTestSave={resetToInitialTestState}
+          />
+        )}
       </div>
     </main>
   );

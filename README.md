@@ -2,23 +2,16 @@
 
 Recriação web 2D retrô de alta performance inspirada na estética e mecânica de *Five Nights at Freddy's 1* (Clickteam Fusion), construída com **Vite + React + TypeScript + HTML5 Canvas** e pronta para deploy estático na **Vercel** ou **Netlify**.
 
-## Arquitetura (Fases 1 e 2)
+## Arquitetura (Fases 1, 2 e 3)
 
-- **`src/types/game.ts`**: Enums e interfaces estritas para estados do jogo (`TITLE`, `NEWSPAPER`, `NIGHT_INTRO`, `OFFICE`, `GAME_OVER`, `WIN_6AM`) e dados salvos.
+- **`src/types/game.ts`**: Enums e interfaces estritas (`TITLE`, `NEWSPAPER`, `NIGHT_INTRO`, `OFFICE`, `GAME_OVER`, `WIN_6AM`), hitboxes, energia e ganchos futuros de IA.
 - **`src/hooks/useSaveSystem.ts`**: Persistência em `localStorage` para progresso de noites (`1` a `5`, preparado para `Night 6`, `Custom Night` e estrelas).
-- **`src/audio/audioManager.ts`**: Gerenciador central de áudio compatível com a política de Autoplay. Controla de forma independente `menu-theme.mp3`, `static.mp3`, `hover-blip.mp3` e `blip.mp3` em `public/assets/audio/` com síntese procedural via **Web Audio API** enquanto os arquivos não existirem.
-- **`src/components/StaticOverlay.tsx`**: Overlay independente em HTML5 Canvas com granulação retrô, scanlines CRT e barras VHS deslizantes.
-- **`src/components/BlipTransition.tsx`**: Transição clássica rápida (~300ms) de barras horizontais distorcidas + estática pesada em Canvas sincronizada com o som de blip/estática.
-- **`src/scenes/TitleScreen.tsx`**: Cena completa da Tela Inicial (`1280x720`) com *twitch/glitch* imprevisível, fade-out suave mantendo a música em `New Game` e corte direto para o Blip em `Continue`.
-- **`src/scenes/NewspaperScreen.tsx`**: Cena do jornal (`newspaper.jpg`) com fade-in de `2.0s`, leitura de `6.0s` (skip opcional após `1.5s`) e fade-out de `2.0s` sincronizado com o fade-out da música do menu.
-- **`src/scenes/NightIntroScreen.tsx`**: Cena `12 AM` + `Primeira Noite`..`Quinta Noite`, com entrada via `BlipTransition`, `3.0s` em silêncio tenso, fade-out curto (`0.8s`) e relógio retrô de loading (`1.0s`) rumo ao estado `OFFICE`.
-- **`src/scenes/StatePlaceholder.tsx`**: Placeholder da Fase 3 (`OFFICE` — "Fase 3: Escritório").
-
-## Pasta de Assets (`public/assets/`)
-
-- `public/assets/images/title-bg.jpg` *(ou `.png`)* — Fundo limpo da Tela Inicial (`1280x720`).
-- `public/assets/images/newspaper.jpg` *(ou `.png`)* — Imagem do jornal (`1280x720`).
-- `public/assets/audio/` — `menu-theme.mp3`, `static.mp3`, `hover-blip.mp3`, `blip.mp3` (opcionais enquanto o fallback Web Audio API estiver ativo).
+- **`src/hooks/useNightSystems.ts`**: Sistemas centrais do FNAF 1 (relógio `12 AM -> 6 AM` com `SECONDS_PER_INGAME_HOUR`, bateria `100% -> 0%`, 1 a 5 barras de consumo + dreno passivo a partir da Noite 2 e sequência de queda de energia).
+- **`src/audio/audioManager.ts`**: Gerenciador central de áudio com suporte automático a arquivos `.mp3` em `public/assets/audio/` e síntese procedural via **Web Audio API** para todos os efeitos do menu, jornal, blip e escritório.
+- **`src/components/StaticOverlay.tsx` & `BlipTransition.tsx`**: Efeitos retrô TV/VHS e flash de troca de canal em HTML5 Canvas.
+- **`src/scenes/TitleScreen.tsx`, `NewspaperScreen.tsx`, `NightIntroScreen.tsx`**: Fluxo completo de entrada fiel ao FNAF 1.
+- **`src/scenes/OfficeScreen.tsx`**: Escritório panorâmico `21:9` jogável (`1700x720` sobre palco `1280x720`), pan suave por mouse/touch, portas e luzes fluorescentes funcionais, modo de calibração de hitboxes (`Tecla H`), Easter Egg na pelúcia do Charmander e gatilho do monitor de câmeras (preparação para Fase 4).
+- **`src/scenes/StatePlaceholder.tsx`**: Telas placeholder para `WIN_6AM` e `GAME_OVER`.
 
 ## Executar Localmente
 

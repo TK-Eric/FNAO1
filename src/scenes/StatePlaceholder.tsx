@@ -22,8 +22,8 @@ const NIGHT_NAMES_PT: Record<NightNumber, string> = {
 };
 
 /**
- * Cena placeholder para estados ainda em implementação futura (`OFFICE` na Fase 3,
- * além de `GAME_OVER` e `WIN_6AM`).
+ * Cena placeholder para estados finais da partida (`WIN_6AM` e `GAME_OVER`),
+ * preparando os ganchos para as telas definitivas de vitória e fim de jogo nas próximas fases.
  */
 export function StatePlaceholder({
   gameState,
@@ -86,17 +86,28 @@ export function StatePlaceholder({
       <div className="placeholder-content">
         <div className="placeholder-badge">ESTADO ATIVO: {gameState}</div>
 
-        {gameState === GameState.OFFICE ? (
+        {gameState === GameState.WIN_6AM ? (
           <div className="placeholder-center-block">
-            <h1 id="office-placeholder-title" className="placeholder-title">
-              Fase 3: Escritório
+            <h1 id="win-placeholder-title" className="placeholder-title">
+              6 AM
             </h1>
             <p className="placeholder-subtitle">
-              12 AM — {nightLabel} (Night {currentNight})
+              Noite Concluída — Próxima noite salva: {nightLabel} (Night {currentNight})
             </p>
             <p className="placeholder-note">
-              Sequência de entrada concluída com sucesso. O escritório jogável, portas, luzes e
-              monitor de câmeras serão implementados na Fase 3.
+              Placeholder de Vitória (`GameState.WIN_6AM`). A animação clássica de transição de 5 AM
+              para 6 AM com sinos será conectada nas próximas fases.
+            </p>
+          </div>
+        ) : gameState === GameState.GAME_OVER ? (
+          <div className="placeholder-center-block">
+            <h1 id="gameover-placeholder-title" className="placeholder-title">
+              GAME OVER
+            </h1>
+            <p className="placeholder-subtitle">Energia Esgotada (0%)</p>
+            <p className="placeholder-note">
+              Placeholder de Fim de Jogo (`GameState.GAME_OVER`). A sequência completa de apagão e
+              jumpscare será conectada na fase de IA.
             </p>
           </div>
         ) : (
@@ -129,7 +140,10 @@ export function StatePlaceholder({
         </div>
       </div>
 
-      <StaticOverlay burstActive={returning} baseOpacity={0.07} />
+      <StaticOverlay
+        burstActive={returning}
+        baseOpacity={gameState === GameState.GAME_OVER ? 0.28 : 0.07}
+      />
     </section>
   );
 }

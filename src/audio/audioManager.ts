@@ -1,16 +1,15 @@
 /**
- * Gerenciador central de áudio do Five Nights at Odirlei's 2.
+ * Gerenciador central de áudio do Five Nights at Odirlei's 2 (Fases 1, 2 e 3).
  *
- * - Respeita estritamente a política de Autoplay dos navegadores modernos,
- *   desbloqueando o AudioContext na primeira interação do usuário (clique, toque ou teclado).
- * - Verifica automaticamente se os arquivos reais existem em `public/assets/audio/`:
- *   - `/assets/audio/menu-theme.mp3`
- *   - `/assets/audio/static.mp3`
- *   - `/assets/audio/hover-blip.mp3`
- *   - `/assets/audio/blip.mp3`
- * - Enquanto os arquivos `.mp3` não estiverem na pasta, sintetiza áudio procedural
- *   via Web Audio API (chiado sutil de estática VHS/CRT, tema sombrio do menu,
- *   bip retrô de seleção e o clássico blip/estática de troca de canal da tela 12 AM).
+ * - Respeita a política de Autoplay dos navegadores modernos, desbloqueando
+ *   na primeira interação do usuário.
+ * - Detecta automaticamente arquivos reais em `public/assets/audio/`:
+ *   - Fase 1: `menu-theme.mp3`, `static.mp3`, `hover-blip.mp3`
+ *   - Fase 2: `blip.mp3`
+ *   - Fase 3: `office-ambience.mp3`, `door-slam.mp3`, `light-buzz.mp3`,
+ *             `cam-flip.mp3`, `power-down.mp3`, `honk.mp3`
+ * - Enquanto qualquer arquivo `.mp3` ainda não existir na pasta, sintetiza
+ *   efeitos procedurais imersivos via Web Audio API automaticamente.
  */
 
 const AUDIO_PATHS = {
@@ -18,21 +17,45 @@ const AUDIO_PATHS = {
   staticLoop: '/assets/audio/static.mp3',
   hoverBlip: '/assets/audio/hover-blip.mp3',
   blip: '/assets/audio/blip.mp3',
+  officeAmbience: '/assets/audio/office-ambience.mp3',
+  doorSlam: '/assets/audio/door-slam.mp3',
+  lightBuzz: '/assets/audio/light-buzz.mp3',
+  camFlip: '/assets/audio/cam-flip.mp3',
+  powerDown: '/assets/audio/power-down.mp3',
+  honk: '/assets/audio/honk.mp3',
 } as const;
 
 type AudioAssetKey = keyof typeof AUDIO_PATHS;
+type OneShotBufferKey = 'hoverBlip' | 'blip' | 'doorSlam' | 'camFlip' | 'powerDown' | 'honk';
 type UnlockListener = (unlocked: boolean) => void;
+
+const ONE_SHOT_KEYS: readonly OneShotBufferKey[] = [
+  'hoverBlip',
+  'blip',
+  'doorSlam',
+  'camFlip',
+  'powerDown',
+  'honk',
+];
 
 const MENU_THEME_DEFAULT_VOL = 0.45;
 const STATIC_LOOP_DEFAULT_VOL = 0.22;
+const OFFICE_AMBIENCE_DEFAULT_VOL = 0.34;
+const LIGHT_BUZZ_DEFAULT_VOL = 0.28;
+
 const PROCEDURAL_STATIC_GAIN = 0.036;
 const PROCEDURAL_DRONE_GAIN = 0.034;
+const PROCEDURAL_OFFICE_GAIN = 0.038;
+const PROCEDURAL_LIGHT_BUZZ_GAIN = 0.042;
 
 class AudioManager {
   private ctx: AudioContext | null = null;
   private unlocked = false;
+
   private menuThemeDesired = false;
   private titleStaticDesired = false;
+  private officeAmbienceDesired = false;
+  private lightBuzzDesired = false;
   private assetsProbed = false;
 
   private availableFiles: Record<AudioAssetKey, boolean> = {
@@ -40,28 +63,51 @@ class AudioManager {
     staticLoop: false,
     hoverBlip: false,
     blip: false,
+    officeAmbience: false,
+    doorSlam: false,
+    lightBuzz: false,
+    camFlip: false,
+    powerDown: false,
+    honk: false,
   };
 
   private themeAudioEl: HTMLAudioElement | null = null;
   private staticAudioEl: HTMLAudioElement | null = null;
-  private hoverBlipBuffer: AudioBuffer | null = null;
-  private blipTransitionBuffer: AudioBuffer | null = null;
+  private officeAmbienceEl: HTMLAudioElement | null = null;
+  private lightBuzzEl: HTMLAudioElement | null = null;
 
-  // Controle de fades em andamento para cancelamento limpo
+  private decodedBuffers: Partial<Record<OneShotBufferKey, AudioBuffer>> = {};
+
+  // Controle de fades em andamento
   private themeFadeRafId: number | null = null;
   private themeFadeStopTimer: number | null = null;
   private staticFadeRafId: number | null = null;
   private staticFadeStopTimer: number | null = null;
 
-  // Nós procedurais Web Audio API (fallback automático)
+  // Nós procedurais Web Audio API em loop
   private noiseBuffer: AudioBuffer | null = null;
   private proceduralStaticSource: AudioBufferSourceNode | null = null;
   private proceduralStaticGain: GainNode | null = null;
+
   private proceduralDroneNodes: {
     osc1: OscillatorNode;
     osc2: OscillatorNode;
     chimeTimer: number | null;
     lfo: OscillatorNode;
+    masterGain: GainNode;
+  } | null = null;
+
+  private proceduralOfficeNodes: {
+    fanNoise: AudioBufferSourceNode;
+    humOsc: OscillatorNode;
+    fanLfo: OscillatorNode;
+    masterGain: GainNode;
+  } | null = null;
+
+  private proceduralLightBuzzNodes: {
+    osc1: OscillatorNode;
+    osc2: OscillatorNode;
+    hiss: AudioBufferSourceNode;
     masterGain: GainNode;
   } | null = null;
 
@@ -74,9 +120,6 @@ class AudioManager {
     }
   }
 
-  /**
-   * Registra ouvintes globais passivos para liberar o áudio na primeira interação.
-   */
   private setupGlobalAutoplayUnlock(): void {
     const unlockEvents: Array<keyof WindowEventMap> = [
       'pointerdown',
@@ -107,6 +150,8 @@ class AudioManager {
         void this.ctx.suspend().catch(() => undefined);
         this.themeAudioEl?.pause();
         this.staticAudioEl?.pause();
+        this.officeAmbienceEl?.pause();
+        this.lightBuzzEl?.pause();
       } else if (this.unlocked) {
         void this.ctx.resume().catch(() => undefined);
         this.syncDesiredLoops();
@@ -114,10 +159,6 @@ class AudioManager {
     });
   }
 
-  /**
-   * Verifica se cada arquivo real em `public/assets/audio/` existe de fato
-   * (ignorando respostas HTML de fallback SPA quando o arquivo ainda não foi colado).
-   */
   private async probeRealAudioFiles(): Promise<void> {
     if (this.assetsProbed) return;
     this.assetsProbed = true;
@@ -152,6 +193,18 @@ class AudioManager {
             el.volume = STATIC_LOOP_DEFAULT_VOL;
             el.preload = 'auto';
             this.staticAudioEl = el;
+          } else if (key === 'officeAmbience') {
+            const el = new Audio(url);
+            el.loop = true;
+            el.volume = OFFICE_AMBIENCE_DEFAULT_VOL;
+            el.preload = 'auto';
+            this.officeAmbienceEl = el;
+          } else if (key === 'lightBuzz') {
+            const el = new Audio(url);
+            el.loop = true;
+            el.volume = LIGHT_BUZZ_DEFAULT_VOL;
+            el.preload = 'auto';
+            this.lightBuzzEl = el;
           }
         } catch {
           this.availableFiles[key] = false;
@@ -166,31 +219,23 @@ class AudioManager {
   }
 
   private async preloadDecodedBuffers(): Promise<void> {
-    if (!this.ctx) return;
+    const ctx = this.ctx;
+    if (!ctx) return;
 
-    if (this.availableFiles.hoverBlip && !this.hoverBlipBuffer) {
-      try {
-        const res = await fetch(AUDIO_PATHS.hoverBlip);
-        if (res.ok) {
-          const buf = await res.arrayBuffer();
-          this.hoverBlipBuffer = await this.ctx.decodeAudioData(buf);
+    await Promise.all(
+      ONE_SHOT_KEYS.map(async (key) => {
+        if (!this.availableFiles[key] || this.decodedBuffers[key]) return;
+        try {
+          const res = await fetch(AUDIO_PATHS[key]);
+          if (res.ok) {
+            const buf = await res.arrayBuffer();
+            this.decodedBuffers[key] = await ctx.decodeAudioData(buf);
+          }
+        } catch {
+          this.availableFiles[key] = false;
         }
-      } catch {
-        this.availableFiles.hoverBlip = false;
-      }
-    }
-
-    if (this.availableFiles.blip && !this.blipTransitionBuffer) {
-      try {
-        const res = await fetch(AUDIO_PATHS.blip);
-        if (res.ok) {
-          const buf = await res.arrayBuffer();
-          this.blipTransitionBuffer = await this.ctx.decodeAudioData(buf);
-        }
-      } catch {
-        this.availableFiles.blip = false;
-      }
-    }
+      })
+    );
   }
 
   private ensureContext(): AudioContext | null {
@@ -206,9 +251,6 @@ class AudioManager {
     return this.ctx;
   }
 
-  /**
-   * Desbloqueia o contexto de áudio dentro de um gesto do usuário.
-   */
   public async unlock(): Promise<boolean> {
     const ctx = this.ensureContext();
     if (!ctx) return false;
@@ -248,9 +290,6 @@ class AudioManager {
     }
   }
 
-  /**
-   * Gera um buffer reutilizável de ruído analógico VHS/CRT com sutis crepitações.
-   */
   private getOrCreateNoiseBuffer(ctx: AudioContext): AudioBuffer {
     if (this.noiseBuffer) return this.noiseBuffer;
 
@@ -276,21 +315,45 @@ class AudioManager {
     return buffer;
   }
 
+  private playDecodedBufferIfReady(
+    ctx: AudioContext,
+    key: OneShotBufferKey,
+    volume: number
+  ): boolean {
+    const buffer = this.decodedBuffers[key];
+    if (!buffer) return false;
+    const src = ctx.createBufferSource();
+    const gain = ctx.createGain();
+    src.buffer = buffer;
+    gain.gain.value = volume;
+    src.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(ctx.currentTime);
+    return true;
+  }
+
+  private runWhenReady(fn: (ctx: AudioContext) => void): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    if (ctx.state === 'suspended') {
+      void this.unlock().then((ok) => {
+        if (ok && ctx.state === 'running') fn(ctx);
+      });
+    } else if (ctx.state === 'running') {
+      fn(ctx);
+    }
+  }
+
   // =========================================================================
-  // Controle Independente: Música do Menu & Estática da Tela Inicial
+  // Fases 1 e 2 — Música do Menu & Estática da Tela Inicial
   // =========================================================================
 
-  /**
-   * Inicia ambos os loops da Tela Inicial (música tema + estática de fundo).
-   */
   public startTitleAmbience(): void {
     this.startMenuTheme();
     this.startTitleStatic();
   }
 
-  /**
-   * Interrompe imediatamente música tema e estática (ex.: ao clicar em Continue).
-   */
   public stopTitleAmbience(): void {
     this.stopMenuTheme();
     this.stopTitleStatic();
@@ -317,17 +380,12 @@ class AudioManager {
     this.stopProceduralDrone();
   }
 
-  /**
-   * Faz fade-out suave e sincronizado da música do menu até silêncio absoluto
-   * (usado ao final da cena do Jornal antes do Blip da tela 12 AM).
-   */
   public fadeOutMenuTheme(durationMs = 2000): void {
     this.cancelThemeFadeTimers();
     this.menuThemeDesired = false;
 
     const safeDurationMs = Math.max(80, durationMs);
 
-    // 1. Fade-out de arquivo MP3 real caso ativo
     if (this.themeAudioEl && !this.themeAudioEl.paused) {
       const el = this.themeAudioEl;
       const startVol = el.volume;
@@ -349,7 +407,6 @@ class AudioManager {
       this.themeFadeRafId = window.requestAnimationFrame(step);
     }
 
-    // 2. Fade-out do tema procedural Web Audio API caso ativo
     if (this.proceduralDroneNodes && this.ctx && this.ctx.state === 'running') {
       const { masterGain, chimeTimer } = this.proceduralDroneNodes;
       if (chimeTimer !== null) {
@@ -393,10 +450,6 @@ class AudioManager {
     this.stopProceduralStatic();
   }
 
-  /**
-   * Faz fade-out suave apenas do chiado de TV da Title Screen ao iniciar New Game,
-   * mantendo a música tema (`menu-theme`) intacta rumo ao Jornal.
-   */
   public fadeOutTitleStatic(durationMs = 1200): void {
     this.cancelStaticFadeTimers();
     this.titleStaticDesired = false;
@@ -465,13 +518,268 @@ class AudioManager {
     }
   }
 
+  // =========================================================================
+  // Fase 3 — Áudio do Escritório de Segurança (Loops & Efeitos Interativos)
+  // =========================================================================
+
+  /**
+   * Inicia o zumbido constante de ar/ventilador do escritório (`office-ambience.mp3` ou procedural).
+   */
+  public startOfficeAmbience(): void {
+    this.officeAmbienceDesired = true;
+    if (this.unlocked) {
+      this.syncOfficeAmbiencePlayback();
+    }
+  }
+
+  public stopOfficeAmbience(): void {
+    this.officeAmbienceDesired = false;
+    if (this.officeAmbienceEl) {
+      this.officeAmbienceEl.pause();
+      this.officeAmbienceEl.currentTime = 0;
+    }
+    this.stopProceduralOfficeAmbience();
+  }
+
+  /**
+   * Inicia o zumbido elétrico em loop enquanto uma luz do corredor estiver acesa (`light-buzz.mp3` ou procedural).
+   */
+  public startLightBuzz(): void {
+    this.lightBuzzDesired = true;
+    if (this.unlocked) {
+      this.syncLightBuzzPlayback();
+    }
+  }
+
+  public stopLightBuzz(): void {
+    this.lightBuzzDesired = false;
+    if (this.lightBuzzEl) {
+      this.lightBuzzEl.pause();
+      this.lightBuzzEl.currentTime = 0;
+    }
+    this.stopProceduralLightBuzz();
+  }
+
+  /**
+   * Modula sutilmente o ganho do zumbido da lâmpada em sincronia com a falha fluorescente visual.
+   */
+  public setLightBuzzFlicker(multiplier: number): void {
+    const clamped = Math.max(0.05, Math.min(1.25, multiplier));
+    if (this.availableFiles.lightBuzz && this.lightBuzzEl && !this.lightBuzzEl.paused) {
+      this.lightBuzzEl.volume = Math.min(1, LIGHT_BUZZ_DEFAULT_VOL * clamped);
+      return;
+    }
+    if (this.proceduralLightBuzzNodes && this.ctx && this.ctx.state === 'running') {
+      this.proceduralLightBuzzNodes.masterGain.gain.setValueAtTime(
+        PROCEDURAL_LIGHT_BUZZ_GAIN * clamped,
+        this.ctx.currentTime
+      );
+    }
+  }
+
+  /**
+   * Interrompe rigorosamente todos os sons contínuos do escritório (usado em 6 AM, 0% energia ou desmontagem).
+   */
+  public stopAllOfficeAudio(): void {
+    this.stopOfficeAmbience();
+    this.stopLightBuzz();
+  }
+
+  /**
+   * Som pesado de porta metálica batendo (`door-slam.mp3` ou síntese procedural de impacto industrial).
+   */
+  public playDoorSlam(closing = true): void {
+    this.runWhenReady((ctx) => {
+      if (this.playDecodedBufferIfReady(ctx, 'doorSlam', 0.8)) return;
+
+      const now = ctx.currentTime;
+
+      // 1. Impacto grave metálico pesado
+      const thudOsc = ctx.createOscillator();
+      const thudGain = ctx.createGain();
+      thudOsc.type = 'triangle';
+      thudOsc.frequency.setValueAtTime(closing ? 132 : 108, now);
+      thudOsc.frequency.exponentialRampToValueAtTime(closing ? 31 : 44, now + 0.24);
+
+      thudGain.gain.setValueAtTime(0.01, now);
+      thudGain.gain.linearRampToValueAtTime(0.38, now + 0.012);
+      thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+      thudOsc.connect(thudGain);
+      thudGain.connect(ctx.destination);
+      thudOsc.start(now);
+      thudOsc.stop(now + 0.35);
+
+      // 2. Atrito/ressonância de chapa de aço correndo no trilho
+      const clangSrc = ctx.createBufferSource();
+      clangSrc.buffer = this.getOrCreateNoiseBuffer(ctx);
+
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.frequency.setValueAtTime(closing ? 540 : 680, now);
+      bandpass.frequency.exponentialRampToValueAtTime(260, now + 0.26);
+      bandpass.Q.setValueAtTime(2.6, now);
+
+      const clangGain = ctx.createGain();
+      clangGain.gain.setValueAtTime(0.01, now);
+      clangGain.gain.linearRampToValueAtTime(0.24, now + 0.018);
+      clangGain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+      clangSrc.connect(bandpass);
+      bandpass.connect(clangGain);
+      clangGain.connect(ctx.destination);
+      clangSrc.start(now);
+      clangSrc.stop(now + 0.3);
+    });
+  }
+
+  /**
+   * Som curto de levantar/abaixar o monitor de câmeras (`cam-flip.mp3` ou procedural).
+   */
+  public playCamFlip(opening: boolean): void {
+    this.runWhenReady((ctx) => {
+      if (this.playDecodedBufferIfReady(ctx, 'camFlip', 0.65)) return;
+
+      const now = ctx.currentTime;
+
+      const servoOsc = ctx.createOscillator();
+      const servoGain = ctx.createGain();
+      servoOsc.type = 'sawtooth';
+      servoOsc.frequency.setValueAtTime(opening ? 290 : 760, now);
+      servoOsc.frequency.exponentialRampToValueAtTime(opening ? 820 : 270, now + 0.13);
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1750, now);
+
+      servoGain.gain.setValueAtTime(0.001, now);
+      servoGain.gain.linearRampToValueAtTime(0.065, now + 0.015);
+      servoGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+
+      servoOsc.connect(lp);
+      lp.connect(servoGain);
+      servoGain.connect(ctx.destination);
+      servoOsc.start(now);
+      servoOsc.stop(now + 0.15);
+
+      const burst = ctx.createBufferSource();
+      burst.buffer = this.getOrCreateNoiseBuffer(ctx);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2100, now);
+      bp.Q.setValueAtTime(0.9, now);
+
+      const bGain = ctx.createGain();
+      bGain.gain.setValueAtTime(0.005, now);
+      bGain.gain.linearRampToValueAtTime(0.11, now + 0.01);
+      bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+      burst.connect(bp);
+      bp.connect(bGain);
+      bGain.connect(ctx.destination);
+      burst.start(now);
+      burst.stop(now + 0.16);
+    });
+  }
+
+  /**
+   * Som de queda geral de energia (`power-down.mp3` ou queda de gerador procedural).
+   */
+  public playPowerDown(): void {
+    this.runWhenReady((ctx) => {
+      if (this.playDecodedBufferIfReady(ctx, 'powerDown', 0.85)) return;
+
+      const now = ctx.currentTime;
+
+      // Queda descendente longa de transformador/turbina (~2.4s)
+      const genOsc1 = ctx.createOscillator();
+      const genOsc2 = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      genOsc1.type = 'sawtooth';
+      genOsc1.frequency.setValueAtTime(235, now);
+      genOsc1.frequency.exponentialRampToValueAtTime(26, now + 2.35);
+
+      genOsc2.type = 'triangle';
+      genOsc2.frequency.setValueAtTime(117.5, now);
+      genOsc2.frequency.exponentialRampToValueAtTime(18, now + 2.35);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(920, now);
+      filter.frequency.exponentialRampToValueAtTime(95, now + 2.3);
+
+      gain.gain.setValueAtTime(0.01, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.04);
+      gain.gain.setValueAtTime(0.18, now + 0.9);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 2.45);
+
+      genOsc1.connect(filter);
+      genOsc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      genOsc1.start(now);
+      genOsc2.start(now);
+      genOsc1.stop(now + 2.5);
+      genOsc2.stop(now + 2.5);
+    });
+  }
+
+  /**
+   * Easter Egg da pelúcia do Charmander (`honk.mp3` ou buzina/apito estilo pôster do Freddy no FNAF 1).
+   */
+  public playHonk(): void {
+    this.runWhenReady((ctx) => {
+      if (this.playDecodedBufferIfReady(ctx, 'honk', 0.75)) return;
+
+      const now = ctx.currentTime;
+
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const formant = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc1.type = 'sawtooth';
+      osc1.frequency.setValueAtTime(575, now);
+      osc1.frequency.linearRampToValueAtTime(635, now + 0.045);
+      osc1.frequency.linearRampToValueAtTime(545, now + 0.15);
+
+      osc2.type = 'square';
+      osc2.frequency.setValueAtTime(725, now);
+      osc2.frequency.linearRampToValueAtTime(795, now + 0.045);
+      osc2.frequency.linearRampToValueAtTime(690, now + 0.15);
+
+      formant.type = 'bandpass';
+      formant.frequency.setValueAtTime(1380, now);
+      formant.Q.setValueAtTime(2.4, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.22, now + 0.012);
+      gain.gain.setValueAtTime(0.19, now + 0.095);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.165);
+
+      osc1.connect(formant);
+      osc2.connect(formant);
+      formant.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 0.175);
+      osc2.stop(now + 0.175);
+    });
+  }
+
+  // =========================================================================
+  // Sincronização Interna de Loops e Síntese Procedural Contínua
+  // =========================================================================
+
   private syncDesiredLoops(): void {
-    if (this.menuThemeDesired) {
-      this.syncMenuThemePlayback();
-    }
-    if (this.titleStaticDesired) {
-      this.syncTitleStaticPlayback();
-    }
+    if (this.menuThemeDesired) this.syncMenuThemePlayback();
+    if (this.titleStaticDesired) this.syncTitleStaticPlayback();
+    if (this.officeAmbienceDesired) this.syncOfficeAmbiencePlayback();
+    if (this.lightBuzzDesired) this.syncLightBuzzPlayback();
   }
 
   private syncMenuThemePlayback(): void {
@@ -516,6 +824,167 @@ class AudioManager {
     }
   }
 
+  private syncOfficeAmbiencePlayback(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.unlocked || !this.officeAmbienceDesired) return;
+
+    if (this.availableFiles.officeAmbience && this.officeAmbienceEl) {
+      this.stopProceduralOfficeAmbience();
+      this.officeAmbienceEl.volume = OFFICE_AMBIENCE_DEFAULT_VOL;
+      if (this.officeAmbienceEl.paused) {
+        void this.officeAmbienceEl.play().catch(() => undefined);
+      }
+    } else if (!this.proceduralOfficeNodes) {
+      this.startProceduralOfficeAmbience(ctx);
+    }
+  }
+
+  private syncLightBuzzPlayback(): void {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.unlocked || !this.lightBuzzDesired) return;
+
+    if (this.availableFiles.lightBuzz && this.lightBuzzEl) {
+      this.stopProceduralLightBuzz();
+      this.lightBuzzEl.volume = LIGHT_BUZZ_DEFAULT_VOL;
+      if (this.lightBuzzEl.paused) {
+        void this.lightBuzzEl.play().catch(() => undefined);
+      }
+    } else if (!this.proceduralLightBuzzNodes) {
+      this.startProceduralLightBuzz(ctx);
+    }
+  }
+
+  private startProceduralOfficeAmbience(ctx: AudioContext): void {
+    this.stopProceduralOfficeAmbience();
+
+    // Ventilador + zumbido sutil de tubulação elétrica do escritório (estilo FNAF 1)
+    const fanNoise = ctx.createBufferSource();
+    fanNoise.buffer = this.getOrCreateNoiseBuffer(ctx);
+    fanNoise.loop = true;
+
+    const fanFilter = ctx.createBiquadFilter();
+    fanFilter.type = 'bandpass';
+    fanFilter.frequency.value = 330;
+    fanFilter.Q.value = 1.1;
+
+    const fanLfo = ctx.createOscillator();
+    const fanLfoGain = ctx.createGain();
+    fanLfo.type = 'sine';
+    fanLfo.frequency.value = 11.5; // Rotação sutil das pás do ventilador
+    fanLfoGain.gain.value = 42;
+    fanLfo.connect(fanLfoGain);
+    fanLfoGain.connect(fanFilter.frequency);
+
+    const humOsc = ctx.createOscillator();
+    const humGain = ctx.createGain();
+    humOsc.type = 'sine';
+    humOsc.frequency.value = 60;
+    humGain.gain.value = 0.25;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.0005, ctx.currentTime);
+    masterGain.gain.linearRampToValueAtTime(PROCEDURAL_OFFICE_GAIN, ctx.currentTime + 0.5);
+
+    fanNoise.connect(fanFilter);
+    fanFilter.connect(masterGain);
+    humOsc.connect(humGain);
+    humGain.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    fanNoise.start();
+    humOsc.start();
+    fanLfo.start();
+
+    this.proceduralOfficeNodes = { fanNoise, humOsc, fanLfo, masterGain };
+  }
+
+  private stopProceduralOfficeAmbience(): void {
+    if (!this.proceduralOfficeNodes) return;
+    const { fanNoise, humOsc, fanLfo, masterGain } = this.proceduralOfficeNodes;
+    for (const node of [fanNoise, humOsc, fanLfo]) {
+      try {
+        node.stop();
+        node.disconnect();
+      } catch {
+        // Ignora
+      }
+    }
+    try {
+      masterGain.disconnect();
+    } catch {
+      // Ignora
+    }
+    this.proceduralOfficeNodes = null;
+  }
+
+  private startProceduralLightBuzz(ctx: AudioContext): void {
+    this.stopProceduralLightBuzz();
+
+    // Zumbido elétrico 120Hz/240Hz típico de reator de lâmpada fluorescente falhando
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const hiss = ctx.createBufferSource();
+    hiss.buffer = this.getOrCreateNoiseBuffer(ctx);
+    hiss.loop = true;
+
+    osc1.type = 'sawtooth';
+    osc1.frequency.value = 120;
+
+    osc2.type = 'square';
+    osc2.frequency.value = 240;
+
+    const oscFilter = ctx.createBiquadFilter();
+    oscFilter.type = 'bandpass';
+    oscFilter.frequency.value = 780;
+    oscFilter.Q.value = 1.8;
+
+    const hissFilter = ctx.createBiquadFilter();
+    hissFilter.type = 'bandpass';
+    hissFilter.frequency.value = 2800;
+    hissFilter.Q.value = 1.4;
+
+    const hissGain = ctx.createGain();
+    hissGain.gain.value = 0.25;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(PROCEDURAL_LIGHT_BUZZ_GAIN, ctx.currentTime);
+
+    osc1.connect(oscFilter);
+    osc2.connect(oscFilter);
+    oscFilter.connect(masterGain);
+
+    hiss.connect(hissFilter);
+    hissFilter.connect(hissGain);
+    hissGain.connect(masterGain);
+
+    masterGain.connect(ctx.destination);
+
+    osc1.start();
+    osc2.start();
+    hiss.start();
+
+    this.proceduralLightBuzzNodes = { osc1, osc2, hiss, masterGain };
+  }
+
+  private stopProceduralLightBuzz(): void {
+    if (!this.proceduralLightBuzzNodes) return;
+    const { osc1, osc2, hiss, masterGain } = this.proceduralLightBuzzNodes;
+    for (const node of [osc1, osc2, hiss]) {
+      try {
+        node.stop();
+        node.disconnect();
+      } catch {
+        // Ignora
+      }
+    }
+    try {
+      masterGain.disconnect();
+    } catch {
+      // Ignora
+    }
+    this.proceduralLightBuzzNodes = null;
+  }
+
   private startProceduralStatic(ctx: AudioContext): void {
     this.stopProceduralStatic();
 
@@ -553,7 +1022,7 @@ class AudioManager {
         this.proceduralStaticSource.stop();
         this.proceduralStaticSource.disconnect();
       } catch {
-        // Ignora se já parado
+        // Ignora
       }
       this.proceduralStaticSource = null;
     }
@@ -577,12 +1046,11 @@ class AudioManager {
     const filter = ctx.createBiquadFilter();
     const masterGain = ctx.createGain();
 
-    // Tensão grave sombria estilo FNAF 1 Title Screen + notas esparsas de caixa de música sombria
     osc1.type = 'sawtooth';
-    osc1.frequency.value = 55; // A1
+    osc1.frequency.value = 55;
 
     osc2.type = 'triangle';
-    osc2.frequency.value = 82.1; // Quinta levemente desafinada
+    osc2.frequency.value = 82.1;
 
     filter.type = 'lowpass';
     filter.frequency.value = 185;
@@ -607,7 +1075,6 @@ class AudioManager {
     osc2.start();
     lfo.start();
 
-    // Notas melancólicas esparsas (Lá menor / FNAF dark music box) roteadas pelo mesmo masterGain
     const notesHz = [220, 261.63, 246.94, 196.0, 220, 293.66, 261.63, 207.65];
     let noteIndex = 0;
 
@@ -661,9 +1128,6 @@ class AudioManager {
     this.proceduralDroneNodes = null;
   }
 
-  /**
-   * Modula brevemente o chiado de estática durante os espasmos ("twitch") do fundo.
-   */
   public triggerGlitchCrackle(intensity = 0.5): void {
     if (
       !this.unlocked ||
@@ -686,86 +1150,42 @@ class AudioManager {
     }
   }
 
-  /**
-   * Reproduz o bip curto retrô ao mudar a opção selecionada no menu (`New Game` / `Continue`).
-   */
   public playHoverBlip(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    this.runWhenReady((ctx) => {
+      if (this.playDecodedBufferIfReady(ctx, 'hoverBlip', 0.55)) return;
 
-    if (ctx.state === 'suspended') {
-      void this.unlock().then((ok) => {
-        if (ok) this.emitHoverBlip(ctx);
-      });
-      return;
-    }
-
-    this.emitHoverBlip(ctx);
-  }
-
-  private emitHoverBlip(ctx: AudioContext): void {
-    const now = ctx.currentTime;
-
-    if (this.hoverBlipBuffer) {
-      const src = ctx.createBufferSource();
-      const gain = ctx.createGain();
-      src.buffer = this.hoverBlipBuffer;
-      gain.gain.value = 0.55;
-      src.connect(gain);
-      gain.connect(ctx.destination);
-      src.start(now);
-      return;
-    }
-
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(1240, now);
-    osc.frequency.setValueAtTime(1620, now + 0.018);
-
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(3200, now);
-
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.085, now + 0.004);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.048);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start(now);
-    osc.stop(now + 0.052);
-  }
-
-  /**
-   * Efeito sonoro clássico de Blip/Estática do FNAF 1 (`public/assets/audio/blip.mp3`
-   * ou síntese procedural Web Audio API estilo `blip3.wav` ao revelar a tela `12 AM`).
-   */
-  public playBlipTransition(durationMs = 300): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-
-    const fire = () => {
-      if (ctx.state !== 'running') return;
       const now = ctx.currentTime;
+      const osc = ctx.createOscillator();
+      const filter = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
 
-      if (this.blipTransitionBuffer) {
-        const src = ctx.createBufferSource();
-        const gain = ctx.createGain();
-        src.buffer = this.blipTransitionBuffer;
-        gain.gain.value = 0.72;
-        src.connect(gain);
-        gain.connect(ctx.destination);
-        src.start(now);
-        return;
-      }
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(1240, now);
+      osc.frequency.setValueAtTime(1620, now + 0.018);
 
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(3200, now);
+
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.085, now + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.048);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(now);
+      osc.stop(now + 0.052);
+    });
+  }
+
+  public playBlipTransition(durationMs = 300): void {
+    this.runWhenReady((ctx) => {
+      if (this.playDecodedBufferIfReady(ctx, 'blip', 0.72)) return;
+
+      const now = ctx.currentTime;
       const durationSec = Math.max(0.2, Math.min(0.45, durationMs / 1000));
 
-      // 1. Snap eletrônico agudo estilo troca de canal/câmera do FNAF 1 (`blip3`)
       const blipOsc = ctx.createOscillator();
       const blipFilter = ctx.createBiquadFilter();
       const blipGain = ctx.createGain();
@@ -790,7 +1210,6 @@ class AudioManager {
       blipOsc.start(now);
       blipOsc.stop(now + 0.09);
 
-      // 2. Rasgo curto e seco de estática de TV de tubo cortando abruptamente para o silêncio
       const noiseSrc = ctx.createBufferSource();
       noiseSrc.buffer = this.getOrCreateNoiseBuffer(ctx);
       noiseSrc.loop = true;
@@ -812,26 +1231,11 @@ class AudioManager {
 
       noiseSrc.start(now);
       noiseSrc.stop(now + durationSec + 0.015);
-    };
-
-    if (ctx.state === 'suspended') {
-      void this.unlock().then((ok) => {
-        if (ok) fire();
-      });
-    } else {
-      fire();
-    }
+    });
   }
 
-  /**
-   * Dispara um pico intenso de estática analógica (mantido para cortes gerais/retorno).
-   */
   public playStaticBurst(durationMs = 450): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-
-    const fire = () => {
-      if (ctx.state !== 'running') return;
+    this.runWhenReady((ctx) => {
       const now = ctx.currentTime;
       const durationSec = Math.max(0.15, durationMs / 1000);
 
@@ -856,15 +1260,7 @@ class AudioManager {
 
       noiseSrc.start(now);
       noiseSrc.stop(now + durationSec + 0.02);
-    };
-
-    if (ctx.state === 'suspended') {
-      void this.unlock().then((ok) => {
-        if (ok) fire();
-      });
-    } else {
-      fire();
-    }
+    });
   }
 }
 
